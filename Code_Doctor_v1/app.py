@@ -238,7 +238,7 @@ st.markdown(
 )
 st.markdown(
     """<div class="doctor-hero">
-    <span class="doctor-pill">DEVELOPER TOOL · v2.1.1 · 기기별 프로필 수정</span>
+    <span class="doctor-pill">DEVELOPER TOOL · v2.1.2 · 빠른 오류 분석</span>
     <h1>🩺 Code Doctor</h1>
     <p>코드 오류를 진단하고, 해결 방법을 찾고, 경험을 기록하세요.</p>
     </div>""",
@@ -342,7 +342,7 @@ if page == "오류 분석·검색":
                         st.caption("각 파일을 개별 검사합니다. 파일 사이의 import 관계 분석은 아직 지원하지 않습니다.")
 
     st.subheader("✍️ 1. 코드 또는 오류 메시지 입력")
-    st.caption("파일을 업로드하면 오른쪽 코드 입력창이 자동으로 채워져요. 직접 입력하거나 수정할 수도 있습니다.")
+    st.info("파일 업로드는 선택입니다. 오류 메시지나 코드를 직접 입력한 뒤 아래 오류 분석 시작 버튼을 누르세요.")
 
     col1, col2 = st.columns(2)
     with col1:
@@ -357,6 +357,9 @@ if page == "오류 분석·검색":
     description = st.text_area("오류가 발생한 상황 (선택)")
     expected = st.text_input("예상 결과 (선택)")
     actual = st.text_input("실제 결과 (선택)")
+
+    analysis_clicked = st.button("🔍 오류 분석 시작", type="primary", use_container_width=True, key="quick_analysis_start")
+    st.caption("로컬 검사는 입력만 해도 갱신됩니다. 오류 분석 시작을 누르면 진단 결과와 검색어를 준비합니다. 외부 API는 자동 호출하지 않습니다.")
 
     privacy_findings = security_guard.scan_fields({
         "오류 메시지": error_message,
@@ -381,6 +384,7 @@ if page == "오류 분석·검색":
     else:
         error_type, explanation = checker.classify_error(error_message)
         diagnostic_group = checker.error_category(error_type)
+    syntax_result = None
     st.subheader("2. 로컬 오류 분석")
     if error_type:
         st.info(f"**추출된 오류 유형:** {error_type}\n\n**분류:** {diagnostic_group}\n\n{explanation}")
@@ -406,208 +410,239 @@ if page == "오류 분석·검색":
     else:
         st.caption("코드를 입력하면 Python 문법을 검사할 수 있습니다. 문법 통과는 정상 실행을 보장하지 않아요.")
 
-    with st.expander("🧠 AI 오류 원인 설명 · 선택 기능", expanded=False):
-        st.caption("외부 AI를 사용하는 선택 기능입니다. API 키가 설정된 경우에만 사용할 수 있어요.")
-        ai_key = openai_key()
-        if not ai_key:
-            st.info("AI 연결 대기: Streamlit Secrets에 OPENAI_API_KEY를 등록해야 활성화됩니다.")
+    if analysis_clicked:
+        if not (error_message.strip() or code.strip()):
+            st.warning("오류 메시지나 코드를 먼저 입력하세요.")
+        elif privacy_findings:
+            st.warning("민감정보를 제거한 후 검색어를 준비하세요. 로컬 진단 결과는 위에서 확인할 수 있습니다.")
         else:
-            st.success("AI API 키 설정이 확인됐습니다. 실제 연결은 요청 시 확인합니다.")
-        ai_level = st.radio("설명 수준", ["초보자", "전문가"], horizontal=True, key="ai_explain_level")
-        st.caption("초보자: 쉬운 용어와 단계별 안내 · 전문가: 원인 분석, 재현·검증 절차")
-        ai_code = st.checkbox("AI에 코드도 전송하기 (선택)", value=False, key="ai_send_code")
-        st.caption("오류 메시지·발생 상황을 AI 서버로 전송합니다. 위 항목을 선택한 경우에만 코드도 전송합니다.")
-        consent = st.checkbox("전송할 내용을 확인했으며 외부 AI 분석에 동의합니다", key="ai_send_consent")
-        payload = {"프로그래밍 언어": language, "오류 메시지": error_message, "상황 설명": description}
-        if ai_code:
-            payload["선택한 코드"] = code
-        if st.button("🧠 AI 원인 분석 시작", type="primary", disabled=not (ai_key and consent and (error_message.strip() or description.strip() or (ai_code and code.strip())))):
-            try:
-                with st.spinner("AI가 원인을 분석하는 중..."):
-                    st.session_state.ai_explanation = ai_doctor.request_response(
-                        payload, api_key=ai_key, model=openai_model(),
-                        instructions=ai_doctor.level_instructions(ai_level, "explain"),
-                    )
-            except ai_doctor.AIServiceError as exc:
-                st.error(str(exc))
-        if st.session_state.ai_explanation:
-            st.markdown("**AI 원인 분석 결과**")
-            st.markdown(st.session_state.ai_explanation)
-            st.caption("AI는 코드를 실행하거나 해결을 검증하지 않았습니다. 제안은 직접 확인하세요.")
-        st.divider()
-        st.markdown("**🛠️ AI 수정 코드 제안**")
-        st.caption("수정 코드를 제안받으려면 'AI에 코드도 전송하기'와 동의 항목을 선택하세요.")
-        if st.button(
-            "🛠️ AI 수정 코드 생성",
-            disabled=not (ai_key and consent and ai_code and code.strip()),
-            key="ai_suggest_button",
-        ):
-            try:
-                with st.spinner("수정 제안을 생성하는 중..."):
-                    st.session_state.ai_suggestion = ai_doctor.request_response(
-                        payload, api_key=ai_key, model=openai_model(),
-                        instructions=ai_doctor.level_instructions(ai_level, "suggest"),
-                    )
-            except ai_doctor.AIServiceError as exc:
-                st.error(str(exc))
-        if st.session_state.ai_suggestion:
-            st.markdown("**수정 코드 제안 결과 (자동 반영되지 않음)**")
-            st.markdown(st.session_state.ai_suggestion)
-            st.caption("제안은 AI가 생성한 참고 코드이며 원본 입력창을 변경하지 않습니다.")
-        st.divider()
-        st.markdown("**💬 AI 대화형 디버깅**")
-        st.caption("이전 질문을 참고해 후속 질문에 답합니다. 대화는 이번 접속에만 남고 서버 기록 DB에는 저장되지 않습니다.")
-        for message in st.session_state.ai_chat:
-            st.markdown("**나:**" if message["role"] == "user" else "**AI:**")
-            st.write(message["content"])
-        chat_question = st.text_area(
-            "추가 디버깅 질문", key="ai_chat_question", max_chars=1500,
-            placeholder="예: 그 오류가 왜 발생하는지 구체적인 예시로 설명해 줘.",
-        )
-        if st.button("💬 추가 질문 보내기", disabled=not (ai_key and consent and chat_question.strip())):
-            followup_payload = dict(payload)
-            followup_payload["이전 대화"] = ai_doctor.chat_context(st.session_state.ai_chat)
-            followup_payload["추가 질문"] = chat_question.strip()
-            try:
-                with st.spinner("답변을 작성하는 중..."):
-                    answer = ai_doctor.request_response(
-                        followup_payload, api_key=ai_key, model=openai_model(),
-                        instructions=ai_doctor.level_instructions(ai_level, "explain") +
-                        " 앞선 대화 내용과 지금 질문을 연결해 설명하세요.",
-                    )
-                st.session_state.ai_chat = (
-                    st.session_state.ai_chat + [
-                        {"role": "user", "content": chat_question.strip()},
-                        {"role": "assistant", "content": answer},
-                    ]
-                )[-10:]
-                st.rerun()
-            except ai_doctor.AIServiceError as exc:
-                st.error(str(exc))
-        if st.button("💬 대화 지우기", disabled=not st.session_state.ai_chat):
-            st.session_state.ai_chat = []
-            st.rerun()
+            query_source = error_message.strip()
+            if not query_source and syntax_result and not syntax_result["passed"]:
+                query_source = f"{syntax_result['error_type']}: {syntax_result['message']}"
+            if query_source:
+                suggested_query = checker.suggest_query(query_source, language)
+                if not security_guard.scan_text(suggested_query):
+                    st.session_state.query = suggested_query
+            st.success("로컬 분석 완료! 아래 해결 방법 검색 또는 AI 분석·수정 코드 탭을 선택하세요.")
+            if not query_source:
+                st.caption("문법 검사를 통과해도 실행 오류가 있을 수 있습니다. 실행 오류 메시지를 추가하면 검색할 수 있어요.")
 
-    with st.expander("오류 기록에 저장", expanded=False):
-        cause = st.text_area("직접 확인한 원인", key="new_cause")
-        solution = st.text_area("직접 확인한 해결 방법", key="new_solution")
-        status = st.selectbox("상태", ERROR_STATUS)
-        store_code = st.checkbox("내 코드도 로컬 DB에 저장 (비밀번호·토큰 확인 후 선택)", value=False)
-        if st.button("SQLite에 오류 기록 저장", type="primary"):
-            if not title.strip():
-                st.error("오류 기록 제목을 입력하세요.")
-            elif not (error_message.strip() or code.strip() or description.strip()):
-                st.error("오류 메시지, 코드, 발생 상황 중 하나 이상을 입력하세요.")
-            elif security_guard.scan_fields({
-                "제목": title,
-                "오류 메시지": error_message,
-                "코드": code if store_code else "",
-                "발생 상황": description,
-                "예상 결과": expected,
-                "실제 결과": actual,
-                "원인": cause,
-                "해결 방법": solution,
-            }):
-                st.error("민감정보가 의심되는 내용을 삭제하거나 가린 후 저장해 주세요.")
-            else:
-                record_id = db.create_error({"title": title.strip(), "language": language,
-                    "environment": environment, "error_type": error_type,
-                    "error_message": error_message, "source_code": code if store_code else "",
-                    "description": description, "expected": expected, "actual": actual,
-                    "cause": cause, "solution": solution, "status": status})
-                st.session_state.last_record_id = record_id
-                st.success(f"오류 기록 #{record_id}를 저장했어요. '저장 기록' 메뉴에서 볼 수 있습니다.")
+    st.subheader("3. 해결 방법 찾기 및 기록")
+    st.caption("검색으로 해결 사례를 찾거나 AI 수정 코드를 요청하고, 해결한 내용을 저장하세요.")
+    search_tab, ai_tab, save_tab, package_tab = st.tabs([
+        "🔎 해결 방법 검색", "🧠 AI 분석·수정 코드", "💾 오류 기록 저장", "📦 패키지 조회"
+    ])
 
-    st.subheader("3. Stack Overflow 질문 검색")
-    st.caption("외부에는 아래 검색어와 언어 태그만 전송됩니다. 입력한 코드나 전체 오류 메시지는 전송하지 않습니다.")
-    auto_query = checker.suggest_query(error_message, language)
-    if st.button("오류 메시지에서 검색어 추출"):
-        st.session_state.query = auto_query
-    with st.expander("🕘 최근 검색 기록 · 이번 접속", expanded=False):
-        saved_searches = st.session_state.search_history
-        st.caption("검색어는 현재 접속에만 보관합니다. 서버 DB에 저장하지 않으며 접속이 끊기면 사라질 수 있어요.")
-        if not saved_searches:
-            st.info("아직 검색 기록이 없습니다. 검색에 성공하면 이곳에 나타납니다.")
-        else:
-            for number, item in enumerate(saved_searches):
-                left, right = st.columns([4, 1])
-                with left:
-                    st.text(f"{item['query']} · {item['language']} · 결과 {item['count']}개")
-                with right:
-                    if st.button("다시 사용", key=f"history_reuse_{number}"):
-                        st.session_state.query = item["query"]
-                        st.success("검색어를 입력창에 불러왔습니다.")
-            if st.button("이번 접속 기록 지우기"):
-                st.session_state.search_history = []
-                st.rerun()
-    st.text_input("API로 보낼 검색어 (직접 수정 가능)", key="query", placeholder="예: StreamlitDuplicateElementKey")
-    if st.button("관련 질문 10개 검색", type="primary"):
-        if not st.session_state.query.strip():
-            st.error("검색어를 입력하거나 '오류 메시지에서 검색어 추출'을 눌러주세요.")
-        elif security_guard.scan_text(st.session_state.query):
-            st.error("검색어에 민감정보가 의심되는 내용이 있습니다. 제거한 뒤 다시 검색하세요.")
-        else:
-            try:
-                with st.spinner("Stack Overflow 질문을 검색하는 중..."):
-                    data = stack_api.search_questions(st.session_state.query, language)
-                st.session_state.results = data.get("items", [])
-                st.session_state.answers = []
-                st.session_state.question_id = None
-                st.session_state.quota = data.get("quota_remaining")
-                st.session_state.search_history = search_history.add_search(
-                    st.session_state.search_history, st.session_state.query,
-                    language, len(st.session_state.results),
-                )
-                st.success(f"{len(st.session_state.results)}개 질문을 가져왔어요.")
-            except (stack_api.APIError, ValueError) as exc:
-                st.error(str(exc))
-    if st.session_state.quota is not None:
-        st.caption(f"Stack Exchange API 남은 요청 한도: {st.session_state.quota}")
-    questions = st.session_state.results
-    if questions:
-        labels = [f"{i+1}. {html.unescape(q.get('title','제목 없음'))[:95]}  ·  답변 {q.get('answer_count', 0)}개"
-                  for i,q in enumerate(questions)]
-        idx = st.selectbox("검색 결과에서 질문 선택", range(len(labels)), format_func=lambda i: labels[i])
-        q = questions[idx]
-        st.write(f"**추천 점수:** {q.get('score', 0)} · **태그:** {', '.join(q.get('tags', []))}")
-        st.caption(f"질문 작성자: {html.unescape(q.get('owner',{}).get('display_name','알 수 없음'))}")
-        if q.get("body"):
-            with st.expander("질문 상세 내용 (영어 원문)"):
-                st.markdown(translate_api.translate_answer_html(q["body"], "EN", ""))
-        link = q.get("link", "")
-        if link.startswith("https://stackoverflow.com/") or link.startswith("http://stackoverflow.com/"):
-            st.link_button("질문 원본 보기", link)
-        if st.button("이 질문의 실제 답변 가져오기"):
-            try:
-                with st.spinner("답변을 가져오는 중..."):
-                    data = stack_api.fetch_answers(q["question_id"])
-                st.session_state.answers = data.get("items", [])
-                st.session_state.question_id = q["question_id"]
-                st.success(f"{len(st.session_state.answers)}개 답변을 가져왔어요.")
-            except (stack_api.APIError, ValueError) as exc:
-                st.error(str(exc))
-        if st.session_state.question_id == q.get("question_id") and st.session_state.answers:
-            answers = st.session_state.answers
-            a_idx = st.selectbox("답변 선택", range(len(answers)),
-                format_func=lambda i: f"{'✓ 채택 · ' if answers[i].get('is_accepted') else ''}추천 {answers[i].get('score', 0)}점 · 답변 {i+1}")
-            answer_view(answers[a_idx], q)
-    st.subheader("4. Python 패키지 정보 (PyPI)")
-    package_hint = checker.extract_missing_module(error_message)
-    package_name = st.text_input("패키지명", value=package_hint,
-                                 help="모듈 이름과 PyPI 패키지명이 다를 수 있습니다.")
-    if st.button("PyPI 패키지 조회"):
-        try:
-            pkg = pypi_api.lookup_package(package_name)
-            if not pkg:
-                st.warning("PyPI에서 해당 패키지를 찾지 못했어요.")
+    with ai_tab:
+        with st.expander("🧠 AI 오류 원인 설명 · 선택 기능", expanded=True):
+            st.caption("외부 AI를 사용하는 선택 기능입니다. API 키가 설정된 경우에만 사용할 수 있어요.")
+            ai_key = openai_key()
+            if not ai_key:
+                st.info("AI 연결 대기: Streamlit Secrets에 OPENAI_API_KEY를 등록해야 활성화됩니다.")
             else:
-                st.success(f"{pkg['name']} · 버전 {pkg['version']}")
-                st.write(pkg["summary"] or "패키지 설명이 없습니다.")
-                st.write("요구 Python 버전:", pkg["requires_python"])
-                st.link_button("PyPI 공식 페이지", pkg["url"])
-                st.caption("이 정보만으로 내 컴퓨터의 설치 여부를 확인할 수는 없습니다.")
-        except (RuntimeError, ValueError) as exc:
-            st.error(str(exc))
+                st.success("AI API 키 설정이 확인됐습니다. 실제 연결은 요청 시 확인합니다.")
+            ai_level = st.radio("설명 수준", ["초보자", "전문가"], horizontal=True, key="ai_explain_level")
+            st.caption("초보자: 쉬운 용어와 단계별 안내 · 전문가: 원인 분석, 재현·검증 절차")
+            ai_code = st.checkbox("AI에 코드도 전송하기 (선택)", value=False, key="ai_send_code")
+            st.caption("오류 메시지·발생 상황을 AI 서버로 전송합니다. 위 항목을 선택한 경우에만 코드도 전송합니다.")
+            consent = st.checkbox("전송할 내용을 확인했으며 외부 AI 분석에 동의합니다", key="ai_send_consent")
+            payload = {"프로그래밍 언어": language, "오류 메시지": error_message, "상황 설명": description}
+            if ai_code:
+                payload["선택한 코드"] = code
+            if st.button("🧠 AI 원인 분석 시작", type="primary", disabled=not (ai_key and consent and (error_message.strip() or description.strip() or (ai_code and code.strip())))):
+                try:
+                    with st.spinner("AI가 원인을 분석하는 중..."):
+                        st.session_state.ai_explanation = ai_doctor.request_response(
+                            payload, api_key=ai_key, model=openai_model(),
+                            instructions=ai_doctor.level_instructions(ai_level, "explain"),
+                        )
+                except ai_doctor.AIServiceError as exc:
+                    st.error(str(exc))
+            if st.session_state.ai_explanation:
+                st.markdown("**AI 원인 분석 결과**")
+                st.markdown(st.session_state.ai_explanation)
+                st.caption("AI는 코드를 실행하거나 해결을 검증하지 않았습니다. 제안은 직접 확인하세요.")
+            st.divider()
+            st.markdown("**🛠️ AI 수정 코드 제안**")
+            st.caption("수정 코드를 제안받으려면 'AI에 코드도 전송하기'와 동의 항목을 선택하세요.")
+            if st.button(
+                "🛠️ AI 수정 코드 생성",
+                disabled=not (ai_key and consent and ai_code and code.strip()),
+                key="ai_suggest_button",
+            ):
+                try:
+                    with st.spinner("수정 제안을 생성하는 중..."):
+                        st.session_state.ai_suggestion = ai_doctor.request_response(
+                            payload, api_key=ai_key, model=openai_model(),
+                            instructions=ai_doctor.level_instructions(ai_level, "suggest"),
+                        )
+                except ai_doctor.AIServiceError as exc:
+                    st.error(str(exc))
+            if st.session_state.ai_suggestion:
+                st.markdown("**수정 코드 제안 결과 (자동 반영되지 않음)**")
+                st.markdown(st.session_state.ai_suggestion)
+                st.caption("제안은 AI가 생성한 참고 코드이며 원본 입력창을 변경하지 않습니다.")
+            st.divider()
+            st.markdown("**💬 AI 대화형 디버깅**")
+            st.caption("이전 질문을 참고해 후속 질문에 답합니다. 대화는 이번 접속에만 남고 서버 기록 DB에는 저장되지 않습니다.")
+            for message in st.session_state.ai_chat:
+                st.markdown("**나:**" if message["role"] == "user" else "**AI:**")
+                st.write(message["content"])
+            chat_question = st.text_area(
+                "추가 디버깅 질문", key="ai_chat_question", max_chars=1500,
+                placeholder="예: 그 오류가 왜 발생하는지 구체적인 예시로 설명해 줘.",
+            )
+            if st.button("💬 추가 질문 보내기", disabled=not (ai_key and consent and chat_question.strip())):
+                followup_payload = dict(payload)
+                followup_payload["이전 대화"] = ai_doctor.chat_context(st.session_state.ai_chat)
+                followup_payload["추가 질문"] = chat_question.strip()
+                try:
+                    with st.spinner("답변을 작성하는 중..."):
+                        answer = ai_doctor.request_response(
+                            followup_payload, api_key=ai_key, model=openai_model(),
+                            instructions=ai_doctor.level_instructions(ai_level, "explain") +
+                            " 앞선 대화 내용과 지금 질문을 연결해 설명하세요.",
+                        )
+                    st.session_state.ai_chat = (
+                        st.session_state.ai_chat + [
+                            {"role": "user", "content": chat_question.strip()},
+                            {"role": "assistant", "content": answer},
+                        ]
+                    )[-10:]
+                    st.rerun()
+                except ai_doctor.AIServiceError as exc:
+                    st.error(str(exc))
+            if st.button("💬 대화 지우기", disabled=not st.session_state.ai_chat):
+                st.session_state.ai_chat = []
+                st.rerun()
+
+    with save_tab:
+        with st.expander("오류 기록에 저장", expanded=True):
+            cause = st.text_area("직접 확인한 원인", key="new_cause")
+            solution = st.text_area("직접 확인한 해결 방법", key="new_solution")
+            status = st.selectbox("상태", ERROR_STATUS)
+            store_code = st.checkbox("내 코드도 로컬 DB에 저장 (비밀번호·토큰 확인 후 선택)", value=False)
+            if st.button("SQLite에 오류 기록 저장", type="primary"):
+                if not title.strip():
+                    st.error("오류 기록 제목을 입력하세요.")
+                elif not (error_message.strip() or code.strip() or description.strip()):
+                    st.error("오류 메시지, 코드, 발생 상황 중 하나 이상을 입력하세요.")
+                elif security_guard.scan_fields({
+                    "제목": title,
+                    "오류 메시지": error_message,
+                    "코드": code if store_code else "",
+                    "발생 상황": description,
+                    "예상 결과": expected,
+                    "실제 결과": actual,
+                    "원인": cause,
+                    "해결 방법": solution,
+                }):
+                    st.error("민감정보가 의심되는 내용을 삭제하거나 가린 후 저장해 주세요.")
+                else:
+                    record_id = db.create_error({"title": title.strip(), "language": language,
+                        "environment": environment, "error_type": error_type,
+                        "error_message": error_message, "source_code": code if store_code else "",
+                        "description": description, "expected": expected, "actual": actual,
+                        "cause": cause, "solution": solution, "status": status})
+                    st.session_state.last_record_id = record_id
+                    st.success(f"오류 기록 #{record_id}를 저장했어요. '저장 기록' 메뉴에서 볼 수 있습니다.")
+
+    with search_tab:
+        st.subheader("Stack Overflow 질문 검색")
+        st.caption("오류 분석 시작 버튼으로 준비한 검색어를 확인하고 관련 질문 10개 검색을 누르세요.")
+        st.caption("외부에는 아래 검색어와 언어 태그만 전송됩니다. 입력한 코드나 전체 오류 메시지는 전송하지 않습니다.")
+        query_source = error_message.strip()
+        if not query_source and syntax_result and not syntax_result["passed"]:
+            query_source = f"{syntax_result['error_type']}: {syntax_result['message']}"
+        auto_query = checker.suggest_query(query_source, language)
+        if st.button("오류 메시지에서 검색어 추출"):
+            st.session_state.query = auto_query
+        with st.expander("🕘 최근 검색 기록 · 이번 접속", expanded=False):
+            saved_searches = st.session_state.search_history
+            st.caption("검색어는 현재 접속에만 보관합니다. 서버 DB에 저장하지 않으며 접속이 끊기면 사라질 수 있어요.")
+            if not saved_searches:
+                st.info("아직 검색 기록이 없습니다. 검색에 성공하면 이곳에 나타납니다.")
+            else:
+                for number, item in enumerate(saved_searches):
+                    left, right = st.columns([4, 1])
+                    with left:
+                        st.text(f"{item['query']} · {item['language']} · 결과 {item['count']}개")
+                    with right:
+                        if st.button("다시 사용", key=f"history_reuse_{number}"):
+                            st.session_state.query = item["query"]
+                            st.success("검색어를 입력창에 불러왔습니다.")
+                if st.button("이번 접속 기록 지우기"):
+                    st.session_state.search_history = []
+                    st.rerun()
+        st.text_input("API로 보낼 검색어 (직접 수정 가능)", key="query", placeholder="예: StreamlitDuplicateElementKey")
+        if st.button("관련 질문 10개 검색", type="primary"):
+            if not st.session_state.query.strip():
+                st.error("검색어를 입력하거나 '오류 메시지에서 검색어 추출'을 눌러주세요.")
+            elif security_guard.scan_text(st.session_state.query):
+                st.error("검색어에 민감정보가 의심되는 내용이 있습니다. 제거한 뒤 다시 검색하세요.")
+            else:
+                try:
+                    with st.spinner("Stack Overflow 질문을 검색하는 중..."):
+                        data = stack_api.search_questions(st.session_state.query, language)
+                    st.session_state.results = data.get("items", [])
+                    st.session_state.answers = []
+                    st.session_state.question_id = None
+                    st.session_state.quota = data.get("quota_remaining")
+                    st.session_state.search_history = search_history.add_search(
+                        st.session_state.search_history, st.session_state.query,
+                        language, len(st.session_state.results),
+                    )
+                    st.success(f"{len(st.session_state.results)}개 질문을 가져왔어요.")
+                except (stack_api.APIError, ValueError) as exc:
+                    st.error(str(exc))
+        if st.session_state.quota is not None:
+            st.caption(f"Stack Exchange API 남은 요청 한도: {st.session_state.quota}")
+        questions = st.session_state.results
+        if questions:
+            labels = [f"{i+1}. {html.unescape(q.get('title','제목 없음'))[:95]}  ·  답변 {q.get('answer_count', 0)}개"
+                      for i,q in enumerate(questions)]
+            idx = st.selectbox("검색 결과에서 질문 선택", range(len(labels)), format_func=lambda i: labels[i])
+            q = questions[idx]
+            st.write(f"**추천 점수:** {q.get('score', 0)} · **태그:** {', '.join(q.get('tags', []))}")
+            st.caption(f"질문 작성자: {html.unescape(q.get('owner',{}).get('display_name','알 수 없음'))}")
+            if q.get("body"):
+                with st.expander("질문 상세 내용 (영어 원문)"):
+                    st.markdown(translate_api.translate_answer_html(q["body"], "EN", ""))
+            link = q.get("link", "")
+            if link.startswith("https://stackoverflow.com/") or link.startswith("http://stackoverflow.com/"):
+                st.link_button("질문 원본 보기", link)
+            if st.button("이 질문의 실제 답변 가져오기"):
+                try:
+                    with st.spinner("답변을 가져오는 중..."):
+                        data = stack_api.fetch_answers(q["question_id"])
+                    st.session_state.answers = data.get("items", [])
+                    st.session_state.question_id = q["question_id"]
+                    st.success(f"{len(st.session_state.answers)}개 답변을 가져왔어요.")
+                except (stack_api.APIError, ValueError) as exc:
+                    st.error(str(exc))
+            if st.session_state.question_id == q.get("question_id") and st.session_state.answers:
+                answers = st.session_state.answers
+                a_idx = st.selectbox("답변 선택", range(len(answers)),
+                    format_func=lambda i: f"{'✓ 채택 · ' if answers[i].get('is_accepted') else ''}추천 {answers[i].get('score', 0)}점 · 답변 {i+1}")
+                answer_view(answers[a_idx], q)
+    with package_tab:
+        st.subheader("Python 패키지 정보 (PyPI)")
+        package_hint = checker.extract_missing_module(error_message)
+        package_name = st.text_input("패키지명", value=package_hint,
+                                     help="모듈 이름과 PyPI 패키지명이 다를 수 있습니다.")
+        if st.button("PyPI 패키지 조회"):
+            try:
+                pkg = pypi_api.lookup_package(package_name)
+                if not pkg:
+                    st.warning("PyPI에서 해당 패키지를 찾지 못했어요.")
+                else:
+                    st.success(f"{pkg['name']} · 버전 {pkg['version']}")
+                    st.write(pkg["summary"] or "패키지 설명이 없습니다.")
+                    st.write("요구 Python 버전:", pkg["requires_python"])
+                    st.link_button("PyPI 공식 페이지", pkg["url"])
+                    st.caption("이 정보만으로 내 컴퓨터의 설치 여부를 확인할 수는 없습니다.")
+            except (RuntimeError, ValueError) as exc:
+                st.error(str(exc))
 
 elif page == "저장 기록":
     st.markdown('<div class="doctor-note">📚 <b>나의 해결 기록</b> · 이전 오류를 검색하고 해결 과정을 관리하세요.</div>', unsafe_allow_html=True)
